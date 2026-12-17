@@ -31,7 +31,13 @@ if JP_FONT_PROP is None:
 # ==========================================
 # 1. Pydantic スキーマ定義
 # ==========================================
-class MaterialRequirement(BaseModel):
+class MaterialRequirementsResponse(BaseModel):
+    design_thought_process: str = Field(
+        description="【最重要】部品をリストアップする前の設計思考メモ。電源種別、配線ルートごとの必要心数（2C/3C/4Cの使い分け）、制御シーケンス（自己保持の有無）、接続・固定・支持に必要な副資材（ボックス、コネクタ、端子、ボルト、サドル等）をプロの現場監督・設計士として論理的に整理すること。"
+    )
+    project_summary: str = Field(description="工事概要の簡潔な要約")
+    requirements: list[MaterialRequirement] = Field(description="上記の設計思考メモに基づいて抽出した必要部材のリスト")
+
     item_name: str = Field(description="必要な部材・部品の名称")
     specification: str = Field(description="求められる仕様・規格・サイズ・材質・定格など")
     quantity: float = Field(description="必要数量（0より大きい数値のみ）")
@@ -158,8 +164,11 @@ def run_selection_ai(memo_text: str, category: str):
         """
 
     step1_prompt = f"""
-あなたは熟練の「{category}」の設計・積算担当者です。
-以下の工事概要メモを分析し、施工に必要となる資材・部品のリスト、要求仕様、必要な数量および単位を漏れなく抽出してください。
+       【設計思考の鉄則（モグラ叩き防止）】
+       - いきなり部品を並べず、必ず最初に `design_thought_process` で「どうやって電気・動力を繋ぐか（配線ルートと2C/3C等の必要心数）」「どうやって固定・結線するか（ボックス・コネクタ・端子・ボルトナット・支持材）」を物理法則と工事の常識から逆算して言語化してください。
+       - 「本体機器やスイッチだけでは絶対に現場施工が完了しない」という前提に立ち、設計思考メモで挙げた副資材・消耗品を1つも漏らさず `requirements` に計上してください。
+       - あなたは熟練の「{category}」の設計・積算担当者です。
+       - 以下の工事概要メモを分析し、施工に必要となる資材・部品のリスト、要求仕様、必要な数量および単位を漏れなく抽出してください。
 
 {domain_instruction}
 
@@ -459,6 +468,8 @@ def main():
 
         st.success("選定・概算見積もり・概略図面の作成が完了しました！")
         st.info(f"**工事概要の要約：** {req_data.project_summary}")
+        with st.expander("🧠 AIの設計思考プロセス（配線ルート・心数・施工計画の根拠）を見る", expanded=True):
+            st.write(req_data.design_thought_process)
 
         # 1. 概算見積書テーブルの表示
         st.subheader("📋 1. 資材・部品 概算見積書")
