@@ -167,35 +167,66 @@ def run_selection_ai(memo_text: str, category: str):
     return requirements_data, priced_data
 
 # ==========================================
-# 4. Webアプリ画面（UI）
+# 4. Webアプリ画面（UI：テキスト＆音声入力対応版）
 # ==========================================
 def main():
     if not check_password():
         return
 
     st.title("🏗️ 資材・部品 AI選定 概算見積システム")
-    st.caption("工事概要や打ち合わせメモを入力すると、必要な部材の洗い出しからメーカー・型式・市場参考単価の算出まで自動で行います。")
+    st.caption("打ち合わせの音声録音、または現場メモのテキストから、必要部材・型式・市場参考単価を自動算出します。")
 
     category = st.selectbox(
         "工事区分を選択",
         ["電気・機械 複合工事", "電気工事", "機械工事"],
     )
 
-    sample_text = "工場内の冷却水ラインに給水ポンプ（単相100V・口径25A）を1台新設。基礎コンクリート上に防振架台を介して設置し、前後にはメンテナンス用のボールバルブとフレキシブルジョイントを入れる。配管はSGP白ガス管（25A）を約10m使用。"
+    st.subheader("🎤 音声で入力する（現場打ち合わせ向け）")
+    audio_value = st.audio_input("マイクボタンを押して、工事内容や打ち合わせの会話を吹き込んでください")
+
+    st.subheader("⌨️ またはテキストで入力・補足する")
     memo_text = st.text_area(
-        "工事概要・現場メモを入力（顧客の個人名や社外秘情報は入れないでください）",
-        value=sample_text,
-        height=140,
+        "工事概要・現場メモ（音声と併用して補足を書くこともできます／社外秘・顧客名は入力しないでください）",
+        value="",
+        placeholder="例：AC200V 45kW空調機用のインバーター制御盤の新設。盤面ボタンで自己保持運転、電源表示灯と電流計を設置。",
+        height=110,
     )
 
     if st.button("AIで部品選定・見積作成を実行", type="primary"):
-        if not memo_text.strip():
-            st.warning("工事概要を入力してください。")
+        if not audio_value and not memo_text.strip():
+            st.warning("音声を録音するか、テキストで工事概要を入力してください。")
             return
 
-        with st.spinner("AIが現場条件を分析し、型式と市場単価を調査しています（約10〜20秒）..."):
+        with st.spinner("AIが音声・メモを解析し、回路構成や型式・市場単価を調査しています（約15〜25秒）..."):
             try:
-                req_data, priced_data = run_selection_ai(memo_text, category)
+                final_memo = memo_text.strip()
+
+                # 音声が録音されている場合は、先にGeminiで専門用語を補正しつつ文字起こし・要約
+                if audio_value is not None:
+                    client = get_genai_client()
+                    audio_bytes = audio_value.read()
+                    transcribe_prompt = (
+                        f"あなたは熟練の{category}の設計・積算担当者です。"
+                        "添付された現場打ち合わせの音声を聞き取り、工事の要件・仕様・数量・制御条件を漏れなく正確な専門用語（KIV、MCCB、自己保持、寸動、口径など）で整理して書き出してください。"
+                        "なお、顧客名や個人名などの固有名詞が含まれていた場合は伏せてください。"
+                    )
+                    res_audio = client.models.generate_content(
+                        model=MODEL_ID,
+                        contents=[
+                            transcribe_prompt,
+                            types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),
+                        ],
+                    )
+                    transcribed_text = res_audio.text.strip()
+                    with st.expander("📝 音声から読み取った打ち合わせ内容を確認する", expanded=True):
+                        st.write(transcribed_text)
+
+                    if final_memo:
+                        final_memo = f"【音声メモ内容】\n{transcribed_text}\n\n【テキスト補足】\n{final_memo}"
+                    else:
+                        final_memo = transcribed_text
+
+                req_data, priced_data = run_selection_ai(final_memo, category)
             except Exception as e:
                 st.error(f"エラーが発生しました: {e}")
                 return
