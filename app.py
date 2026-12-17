@@ -213,10 +213,9 @@ def main():
 
             q_encoded = urllib.parse.quote(f"{item.manufacturer} {item.model_number}")
             model_encoded = urllib.parse.quote(item.model_number)
-            monotaro_url = "https://monotaro.com" + "/s/?c=&q=" + q_encoded
-            misumi_url = "https://misumi-ec.com" + "/vona2/result/?Keyword=" + model_encoded
-
-
+            monotaro_url = "https://www." + "https://monotaro.com" + q_encoded
+            misumi_url = "https://jp." + "https://misumi-ec.com" + model_encoded
+            
 
             order_cell = (
                 f"<div><strong>{html.escape(item.order_code)}</strong>"
