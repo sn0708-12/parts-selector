@@ -447,11 +447,12 @@ def main():
         if not memo_text.strip():
             st.warning("工事概要を入力してください。")
             return
-
-        with st.spinner("AIが部材選定・単価調査と概略図面の作図を実行中です（約20秒）..."):
+            
+            with st.spinner("AIが部材選定・単価調査を実行中です（約15〜20秒）..."):
             try:
                 req_data, priced_data, drawing_data = run_selection_ai(memo_text.strip(), category)
-                pdf_bytes, png_bytes = generate_drawing_bytes(drawing_data, category)
+                if category != "電気工事":
+                    pdf_bytes, png_bytes = generate_drawing_bytes(drawing_data, category)
             except Exception as e:
                 st.error(f"エラーが発生しました: {e}")
                 return
@@ -503,16 +504,17 @@ def main():
         )
         st.metric(label="合計金額（市場参考価格ベース・税抜）", value=f"¥{total_amount:,}")
 
-        # 2. 概略図面プレビュー＆PDFダウンロードボタン
-        st.subheader("📐 2. 工事概要 概略図面（A4図面枠付き）")
-        st.download_button(
-            label="📥 概略図面をPDFでダウンロード（A4横）",
-            data=pdf_bytes,
-            file_name="kouji_drawing.pdf",
-            mime="application/pdf",
-            type="primary",
-        )
-        st.image(png_bytes, caption="概略図面プレビュー（上のボタンからPDF保存できます）", use_container_width=True)
+                # 2. 概略図面プレビュー＆PDFダウンロードボタン（機械工事・複合工事のみ）
+        if category != "電気工事":
+            st.subheader("📐 2. 工事概要 概略図面（A4図面枠付き）")
+            st.download_button(
+                label="📥 概略図面をPDFでダウンロード（A4横）",
+                data=pdf_bytes,
+                file_name="kouji_drawing.pdf",
+                mime="application/pdf",
+                type="primary",
+            )
+            st.image(png_bytes, caption="概略図面プレビュー（上のボタンからPDF保存できます）", use_container_width=True)
 
         with st.expander("Step 1 の抽出データ（JSON）を見る"):
             st.json(req_data.model_dump())
