@@ -31,13 +31,7 @@ if JP_FONT_PROP is None:
 # ==========================================
 # 1. Pydantic スキーマ定義
 # ==========================================
-class MaterialRequirementsResponse(BaseModel):
-    design_thought_process: str = Field(
-        description="【最重要】部品をリストアップする前の設計思考メモ。電源種別、配線ルートごとの必要心数（2C/3C/4Cの使い分け）、制御シーケンス（自己保持の有無）、接続・固定・支持に必要な副資材（ボックス、コネクタ、端子、ボルト、サドル等）をプロの現場監督・設計士として論理的に整理すること。"
-    )
-    project_summary: str = Field(description="工事概要の簡潔な要約")
-    requirements: list[MaterialRequirement] = Field(description="上記の設計思考メモに基づいて抽出した必要部材のリスト")
-
+class MaterialRequirement(BaseModel):
     item_name: str = Field(description="必要な部材・部品の名称")
     specification: str = Field(description="求められる仕様・規格・サイズ・材質・定格など")
     quantity: float = Field(description="必要数量（0より大きい数値のみ）")
@@ -45,8 +39,11 @@ class MaterialRequirementsResponse(BaseModel):
     notes: str = Field(default="", description="施工条件や選定上の注意点")
 
 class MaterialRequirementsResponse(BaseModel):
+    design_thought_process: str = Field(
+        description="【最重要】部品をリストアップする前の設計思考メモ。電源種別、配線ルートごとの必要心数（2C/3C/4Cの使い分け）、制御シーケンス（自己保持の有無）、接続・固定・支持に必要な副資材（ボックス、コネクタ、端子、ボルト、サドル等）をプロの現場監督・設計士として論理的に整理すること。"
+    )
     project_summary: str = Field(description="工事概要の簡潔な要約")
-    requirements: list[MaterialRequirement] = Field(description="抽出した必要部材のリスト")
+    requirements: list[MaterialRequirement] = Field(description="上記の設計思考メモに基づいて抽出した必要部材のリスト")
 
 class PricedMaterial(BaseModel):
     item_name: str = Field(description="部材名称")
