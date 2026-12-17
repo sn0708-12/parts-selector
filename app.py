@@ -448,7 +448,7 @@ def main():
             st.warning("工事概要を入力してください。")
             return
             
-            with st.spinner("AIが部材選定・単価調査を実行中です（約15〜20秒）..."):
+        with st.spinner("AIが部材選定・単価調査を実行中です（約15〜20秒）..."):
             try:
                 req_data, priced_data, drawing_data = run_selection_ai(memo_text.strip(), category)
                 if category != "電気工事":
