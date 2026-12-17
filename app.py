@@ -197,7 +197,7 @@ def main():
             with st.spinner("音声を専門用語に補正して文字起こし中..."):
                 try:
                     client = get_genai_client()
-                    　　transcribe_prompt = (
+                    transcribe_prompt = (
                         f"あなたは熟練の{category}の設計・積算担当者です。"
                         "添付された音声を聞き取り、工事の要件・仕様・数量・制御条件を漏れなく正確な専門用語（KIV、MCCB、自己保持、寸動、口径など）で整理したメモ文にしてください。"
                         "なお、顧客名や個人名などの固有名詞が含まれていた場合は伏せてください。"
