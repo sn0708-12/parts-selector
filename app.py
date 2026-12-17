@@ -316,7 +316,7 @@ def generate_drawing_bytes(spec: DrawingSpec, category: str):
         ax_draw.set_xlim(0, 100)
         ax_draw.set_ylim(0, 100)
 
-       else:
+    else:
         # 電気工事：JIS電気用図記号による複線接続図（R・S・T 3相母線／単相2線式対応）
         ax_draw.set_xlim(0, 100)
         ax_draw.set_ylim(0, 100)
