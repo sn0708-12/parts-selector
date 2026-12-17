@@ -213,8 +213,14 @@ def main():
 
             q_encoded = urllib.parse.quote(f"{item.manufacturer} {item.model_number}")
             model_encoded = urllib.parse.quote(item.model_number)
-            monotaro_url = "https" + "://https://monotaro.com" + q_encoded
-            misumi_url = "https" + "://https://misumi-ec.com" + model_encoded
+            m_host = ".".join(["www", "monotaro", "com"])
+            m_path = "/s/?c=&q="
+            monotaro_url = f"https://{m_host}{m_path}{q_encoded}"
+
+            s_host = ".".join(["jp", "misumi-ec", "com"])
+            s_path = "/vona2/result/?Keyword="
+            misumi_url = f"https://{s_host}{s_path}{model_encoded}"
+
             
 
             order_cell = (
