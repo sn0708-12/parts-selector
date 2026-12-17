@@ -1,5 +1,6 @@
 import html
 import os
+import urllib.parse
 import streamlit as st
 from google import genai
 from google.genai import types
@@ -10,7 +11,7 @@ st.set_page_config(page_title="資材・部品 AI選定システム", page_icon=
 MODEL_ID = "gemini-3.5-flash-lite"
 
 # ==========================================
-# 1. Pydantic スキーマ定義（部品選定・積算用）
+# 1. Pydantic スキーマ定義
 # ==========================================
 class MaterialRequirement(BaseModel):
     item_name: str = Field(description="必要な部材・部品の名称（例：渦巻ポンプ、ボールバルブ、VVFケーブルなど）")
@@ -28,6 +29,8 @@ class PricedMaterial(BaseModel):
     specification: str = Field(description="選定製品の仕様・規格")
     manufacturer: str = Field(description="実在するメーカー名（電気：パナソニック等 / 機械・配管：ミスミ、キッツ、SMC、エバラ等）")
     model_number: str = Field(description="実在する型式・品番")
+    order_code: str = Field(description="モノタロウやミスミ等の通販サイト注文コード（確実な場合のみ記載。不明・不確実な場合は捏造せず '型式検索で確認' と記載）")
+    reference_site: str = Field(description="主な参照通販サイト名（例：モノタロウ、ミスミ、ヨドバシ等）")
     unit_price: int = Field(description="1単位あたりの市場参考単価（日本円・0以上の整数・税抜実勢価格）")
     quantity: float = Field(description="数量（入力された数量をそのまま維持）")
     unit: str = Field(description="単位（入力された単位をそのまま維持）")
@@ -90,7 +93,6 @@ def run_selection_ai(memo_text: str, category: str):
            - **表示灯の回路連動**：電源表示灯（白または赤）、運転表示灯（緑・リレー接点またはインバーターRUN出力連動）、必要に応じて異常表示灯（橙・インバーター異常出力連動）をそれぞれ別の行で計上すること。
            - **制御回路保護**：制御電源用にサーキットプロテクタ（CP）または2P1Eブレーカーを計上すること。
 
-
         2. 盤内制御配線（KIV）の色別・サイズ別分離：
            - 色ごとに必ず別の行（別明細）として出力すること（「黄色・緑色まとめて1式」は禁止）。
            - AC制御回路用：**KIV 1.25sq 黄色**
@@ -99,15 +101,14 @@ def run_selection_ai(memo_text: str, category: str):
 
         3. 大容量主回路のダブル配線（並列配線）の条数計算：
            - モーター・インバーター容量が30kW以上（45kW等）の大電流回路では、盤内主回路配線（一次側MCCB〜インバーター〜二次側端子台）に太物単線1本ではなく、**許容電流を満たすサイズの単芯ケーブル（KIVまたはCV単芯）を「2本並列（ダブル配線）× 3相（R・S・T / U・V・W）」**で選定し、実長（例：1相あたり片道2m × 3相 × 2本並列 ＝ 12m など）を具体的に計算して数量に反映すること。
+           - また、いかなる場合でも配線を選定する際は許容電流値を厳守して選定してください。
         """
-
     else:
         domain_instruction = """
         【電気・機械 複合工事の積算重要ポイント】
         - 機械側の本体・配管・架台・継手類と、電気側の電源・制御回路の両方を体系立てて漏れなく抽出してください。
         - 電気側で「起動・停止ボタン」による運転制御がある場合は、**自己保持回路用の制御リレー・ソケット、制御用ブレーカー、DINレール・配線ダクト等の盤内副資材**も回路構成から逆算して漏れなく計上してください。
         """
-
 
     step1_prompt = f"""
 あなたは熟練の「{category}」の設計・積算担当者です。
@@ -134,22 +135,22 @@ def run_selection_ai(memo_text: str, category: str):
     )
     requirements_data: MaterialRequirementsResponse = res_step1.parsed
     requirements_json = requirements_data.model_dump_json(indent=2)
-
     step2_prompt = f"""
 あなたは建設資材・電材・機械要素部品・配管資材の調達スペシャリストです。
 以下のStep 1で抽出された必要部材リスト（JSON）の各項目について、あなたの専門知識をもとに、
-日本国内で広く流通している「実在のメーカー名」「実在の型式（品番）」「一般的な市場参考単価（1単位あたりの円単価）」を選定・算出してください。
+日本国内で広く流通している「実在のメーカー名」「実在の型式（品番）」「通販サイトの注文コード」「一般的な市場参考単価（1単位あたりの円単価）」を選定・算出してください。
 
 【メーカー選定の目安】
-- 電気・制御部材：パナソニック、未来工業、富士電線工業、日東工業、オムロン、三菱電機 など
+- 電気・制御部材：パナソニック、未来工業、富士電線工業、日東工業、オムロン、三菱電機、富士電機 など
 - 機械・空圧・FA部材：ミスミ（MISUMI）、SMC、CKD、THK、椿本チエイン、鍋屋バイテック（NBK） など
 - 配管・ポンプ・バルブ類：キッツ（KITZ）、荏原製作所（エバラ）、テラル、川本製作所、日立金属、クボタケミックス など
 
 【重要なルール】
 1. 架空のメーカーや型式は絶対に出力せず、定番の実在製品を選定してください。
-2. unit_price（単価）は「1単位（unit）あたりの価格（日本円・整数）」に換算してください。
-3. 可能な限り税抜の標準価格・実勢相場を算出し、その根拠（例：モノタロウ実勢価格ベース、メーカー標準価格ベース等）を price_basis に明記してください。
-4. 入力JSONの quantity（数量）および unit（単位）は原則変更しないでください。
+2. order_code（注文コード）は、モノタロウ（8桁数字等）やミスミ等の注文コードが確実に分かる場合のみ記載してください。少しでも曖昧・不確実な場合は、デタラメな数字を作らず必ず「型式検索で確認」と記載してください。
+3. reference_site（参照サイト）は、その部材の調達・価格参照に適したサイト名（「モノタロウ」「ミスミ」など）を記載してください。
+4. unit_price（単価）は「1単位（unit）あたりの価格（日本円・整数）」に換算し、根拠を price_basis に明記してください。
+5. 入力JSONの quantity（数量）および unit（単位）は原則変更しないでください。
 
 【必要部材リスト（JSON）】
 {requirements_json}
@@ -167,14 +168,14 @@ def run_selection_ai(memo_text: str, category: str):
     return requirements_data, priced_data
 
 # ==========================================
-# 4. Webアプリ画面（UI：安定版）
+# 4. Webアプリ画面（UI：安定版・注文コード＆検索リンク付き）
 # ==========================================
 def main():
     if not check_password():
         return
 
     st.title("🏗️ 資材・部品 AI選定 概算見積システム")
-    st.caption("工事概要や現場メモを入力すると、必要な部材・型式・市場参考単価を自動算出します。（スマホ・PCのキーボード音声入力もそのまま使えます）")
+    st.caption("工事概要や現場メモを入力すると、必要な部材・型式・注文コード・市場参考単価を自動算出します。")
 
     category = st.selectbox(
         "工事区分を選択",
@@ -184,7 +185,7 @@ def main():
     memo_text = st.text_area(
         "工事概要・現場メモを入力（顧客名や社外秘情報は入れないでください）",
         value="",
-        placeholder="例：AC200V 45kW空調機用のインバーター制御盤の新設。盤面ボタンで自己保持運転、電源表示灯と電流計を設置。",
+        placeholder="例：工場内の冷却水ラインに給水ポンプ（単相100V・口径25A）を1台新設。基礎コンクリート上に防振架台を介して設置し、前後にはメンテナンス用のボールバルブとフレキシブルジョイントを入れる。",
         height=140,
     )
 
@@ -193,7 +194,7 @@ def main():
             st.warning("工事概要を入力してください。")
             return
 
-        with st.spinner("AIが現場条件を分析し、回路構成や型式・市場単価を調査しています（約15〜20秒）..."):
+        with st.spinner("AIが現場条件を分析し、型式・注文コード・市場単価を調査しています（約15〜20秒）..."):
             try:
                 req_data, priced_data = run_selection_ai(memo_text.strip(), category)
             except Exception as e:
@@ -209,6 +210,21 @@ def main():
             subtotal = round(item.unit_price * item.quantity)
             total_amount += subtotal
             qty_str = f"{item.quantity:g}"
+
+            q_encoded = urllib.parse.quote(f"{item.manufacturer} {item.model_number}")
+            model_encoded = urllib.parse.quote(item.model_number)
+            monotaro_url = f"https://monotaro.com{q_encoded}"
+            misumi_url = f"https://misumi-ec.com{model_encoded}"
+
+            order_cell = (
+                f"<div><strong>{html.escape(item.order_code)}</strong>"
+                f"<span style='font-size:0.8em;color:#666;'>（{html.escape(item.reference_site)}）</span></div>"
+                f"<div style='margin-top:4px;font-size:0.8em;'>"
+                f"<a href='{monotaro_url}' target='_blank' style='color:#0969da;text-decoration:none;'>🔍モノタロウ</a> / "
+                f"<a href='{misumi_url}' target='_blank' style='color:#0969da;text-decoration:none;'>🔍ミスミ</a>"
+                f"</div>"
+            )
+
             rows_html.append(
                 f"<tr>"
                 f"<td style='text-align:center;'>{idx}</td>"
@@ -216,6 +232,7 @@ def main():
                 f"<td>{html.escape(item.specification)}</td>"
                 f"<td>{html.escape(item.manufacturer)}</td>"
                 f"<td><code>{html.escape(item.model_number)}</code></td>"
+                f"<td>{order_cell}</td>"
                 f"<td style='text-align:right;'>{html.escape(qty_str)}</td>"
                 f"<td style='text-align:center;'>{html.escape(item.unit)}</td>"
                 f"<td style='text-align:right;'>¥{item.unit_price:,}</td>"
@@ -233,6 +250,7 @@ def main():
             "<th style='padding:8px;border:1px solid #444;'>仕様・規格</th>"
             "<th style='padding:8px;border:1px solid #444;'>メーカー</th>"
             "<th style='padding:8px;border:1px solid #444;'>型式・品番</th>"
+            "<th style='padding:8px;border:1px solid #444;'>注文コード・参照サイト</th>"
             "<th style='padding:8px;border:1px solid #444;'>数量</th>"
             "<th style='padding:8px;border:1px solid #444;'>単位</th>"
             "<th style='padding:8px;border:1px solid #444;'>市場単価</th>"
@@ -241,7 +259,7 @@ def main():
             "</tr></thead><tbody>"
             + "".join(rows_html)
             + f"<tr style='background:#eaf5ff;font-weight:bold;font-size:1.05em;'>"
-            f"<td colspan='8' style='padding:10px;text-align:right;border:1px solid #d0d7de;'>合計金額（市場参考価格ベース）</td>"
+            f"<td colspan='9' style='padding:10px;text-align:right;border:1px solid #d0d7de;'>合計金額（市場参考価格ベース）</td>"
             f"<td style='padding:10px;text-align:right;color:#0969da;border:1px solid #d0d7de;'>¥{total_amount:,}</td>"
             f"<td style='padding:10px;font-size:0.8em;font-weight:normal;color:#57606a;border:1px solid #d0d7de;'>※参考価格です</td>"
             f"</tr></tbody></table></div>"
@@ -253,3 +271,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
