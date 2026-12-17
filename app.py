@@ -316,69 +316,86 @@ def generate_drawing_bytes(spec: DrawingSpec, category: str):
         ax_draw.set_xlim(0, 100)
         ax_draw.set_ylim(0, 100)
 
-    else:
-        # 電気工事：配置・複線結線・ケーブル種別・距離入りの電気図面
+       else:
+        # 電気工事：JIS電気用図記号による複線接続図（R・S・T 3相母線／単相2線式対応）
         ax_draw.set_xlim(0, 100)
         ax_draw.set_ylim(0, 100)
-        ax_draw.text(50, 96, f"【電気配線・結線概略図】{spec.title[:22]}", fontproperties=JP_FONT_PROP, fontsize=11, ha="center", fontweight="bold")
+        ax_draw.text(50, 97, f"【複線接続図】{spec.title[:24]}", fontproperties=JP_FONT_PROP, fontsize=11, ha="center", fontweight="bold")
 
-        # 凡例（線の色の意味）
-        ax_draw.plot([4, 12], [90, 90], color="#222", lw=2.0)
-        ax_draw.text(13, 90, "主回路 / VVF-2C (黒・白)", fontproperties=JP_FONT_PROP, fontsize=8, va="center")
-        ax_draw.plot([48, 56], [90, 90], color="#d1242f", lw=2.0, ls="--")
-        ax_draw.text(57, 90, "3心渡り線(VVF-3C) / 制御・信号線", fontproperties=JP_FONT_PROP, fontsize=8, va="center")
+        # 上部：電源母線（R・S・T）の描画
+        bus_y = [91, 88, 85]
+        bus_labels = ["R", "S", "T"]
+        for by, bl in zip(bus_y, bus_labels):
+            ax_draw.plot([6, 94], [by, by], color="#111", lw=1.3)
+            ax_draw.text(4, by, bl, fontproperties=JP_FONT_PROP, fontsize=9, fontweight="bold", ha="right", va="center")
 
-        node_pos = {}
-        color_map = {
-            "power": ("#ffeef0", "#d1242f"),   # 電源・ブレーカー（赤系）
-            "switch": ("#fff8c5", "#9a6700"),  # スイッチ・リレー（黄系）
-            "joint": ("#f6f8fa", "#57606a"),   # ジョイント・端子台（グレー系）
-            "load": ("#eef6ff", "#0969da"),    # 照明・モーター・負荷（青系）
-        }
+        # 系統（分岐回路）の抽出（最大3系統まで並べて描画）
+        branches = spec.main_components[:3] if spec.main_components else ["動力回路 1", "動力回路 2"]
+        num_b = len(branches)
+        x_centers = [24, 54, 82][:num_b]
 
-        # 1. 先に配線（エッジ）とケーブル種別・距離を描画
-        for n in spec.elec_nodes:
-            node_pos[n.node_id] = (max(10, min(90, n.x)), max(12, min(82, n.y)))
+        for idx, (xc, comp_name) in enumerate(zip(x_centers, branches), start=1):
+            xs = [xc - 3.5, xc, xc + 3.5]  # U, V, W の3相縦ライン
 
-        for w in spec.elec_wires:
-            if w.from_id in node_pos and w.to_id in node_pos:
-                x1, y1 = node_pos[w.from_id]
-                x2, y2 = node_pos[w.to_id]
-                line_color = "#d1242f" if w.is_3core_or_control else "#222222"
-                line_style = "--" if w.is_3core_or_control else "-"
+            # 1. 母線からの分岐点（黒丸）とMCCB（配線用遮断器）
+            for x_line, by in zip(xs, bus_y):
+                ax_draw.plot(x_line, by, "ko", markersize=3.5)
+                ax_draw.plot([x_line, x_line], [by, 77], color="#111", lw=1.1)
+                # MCCB 接点シンボル（×印＋斜め開離線）
+                ax_draw.plot(x_line, 77, "kx", markersize=5)
+                ax_draw.plot([x_line - 1.5, x_line], [72, 77], color="#111", lw=1.1)
+                ax_draw.plot([x_line, x_line], [72, 62], color="#111", lw=1.1)
 
-                # 直角（カギ型）配線ルートで電気図面らしく描画
-                mid_x = (x1 + x2) / 2
-                ax_draw.plot([x1, mid_x, mid_x, x2], [y1, y1, y2, y2], color=line_color, lw=1.8, ls=line_style, zorder=1)
-                # 矢印（方向）
-                ax_draw.annotate("", xy=(x2, y2), xytext=(mid_x, y2), arrowprops=dict(arrowstyle="->", color=line_color, lw=1.5), zorder=1)
+            # MCCB 連動破線と名称
+            ax_draw.plot([xs[0] - 0.8, xs[2]], [74.5, 74.5], color="#111", lw=0.8, ls="--")
+            ax_draw.text(xs[2] + 2, 75, f"MCCB0{idx}\n3P", fontproperties=JP_FONT_PROP, fontsize=7.5, va="center")
 
-                # 配線ラベル（ケーブル種別・心数・距離）を白背景付きで中央に表示
-                mx, my = mid_x, (y1 + y2) / 2
-                ax_draw.text(
-                    mx, my, w.cable_label[:26],
-                    fontproperties=JP_FONT_PROP, fontsize=7.8, color=line_color,
-                    ha="center", va="center", fontweight="bold", zorder=3,
-                    bbox=dict(boxstyle="round,pad=0.25", facecolor="#ffffff", edgecolor=line_color, lw=0.8, alpha=0.95)
-                )
+            # 2. 電流計（A）シンボル（S相に挿入）
+            ax_draw.add_patch(patches.Circle((xs[1], 58), radius=3.2, facecolor="#fff", edgecolor="#111", lw=1.2, zorder=3))
+            ax_draw.text(xs[1], 58, "A", fontproperties=JP_FONT_PROP, fontsize=8.5, fontweight="bold", ha="center", va="center", zorder=4)
+            ax_draw.text(xs[0] - 2, 58, f"A0{idx}", fontproperties=JP_FONT_PROP, fontsize=7.5, ha="right", va="center")
 
-        # 2. 機器・スイッチ・照明ノードを描画
-        for n in spec.elec_nodes:
-            nx, ny = node_pos[n.node_id]
-            bg_col, bd_col = color_map.get(n.node_type, ("#eef6ff", "#0969da"))
-            box_w, box_h = 22, 8.5
-            ax_draw.add_patch(
-                patches.FancyBboxPatch(
-                    (nx - box_w / 2, ny - box_h / 2), box_w, box_h,
-                    boxstyle="round,pad=0.4", facecolor=bg_col, edgecolor=bd_col, lw=1.5, zorder=2
-                )
-            )
-            # 長いラベルは2行に折り返し
-            lbl = n.label
-            if len(lbl) > 12:
-                lbl = lbl[:12] + "\n" + lbl[12:24]
-            ax_draw.text(nx, ny, lbl, fontproperties=JP_FONT_PROP, fontsize=8.2, ha="center", va="center", fontweight="bold", color="#111", zorder=4)
+            for x_line in xs:
+                ax_draw.plot([x_line, x_line], [62, 48], color="#111", lw=1.1)
 
+            # 3. 電磁接触器（MC）接点シンボル
+            for x_line in xs:
+                ax_draw.plot([x_line - 1.5, x_line], [44, 48], color="#111", lw=1.1)
+                ax_draw.plot([x_line, x_line], [44, 38], color="#111", lw=1.1)
+            ax_draw.plot([xs[0] - 0.8, xs[2]], [46, 46], color="#111", lw=0.8, ls="--")
+            ax_draw.text(xs[2] + 2, 46, f"MC0{idx}", fontproperties=JP_FONT_PROP, fontsize=7.5, va="center")
+
+            # 4. サーマルリレー（THR）シンボル（長方形枠＋バイメタル凹凸）
+            ax_draw.add_patch(patches.Rectangle((xs[0] - 2, 31), 11, 6, fill=False, edgecolor="#111", lw=1.0, ls="--"))
+            for x_line in xs:
+                ax_draw.plot([x_line, x_line], [38, 35], color="#111", lw=1.1)
+                ax_draw.plot([x_line, x_line - 1.2, x_line - 1.2, x_line], [35, 35, 33, 33], color="#111", lw=1.1)
+                ax_draw.plot([x_line, x_line], [33, 21], color="#111", lw=1.1)
+            ax_draw.text(xs[2] + 2, 34, f"THR0{idx}", fontproperties=JP_FONT_PROP, fontsize=7.5, va="center")
+
+            # 5. 盤境界線（一点鎖線）
+            ax_draw.plot([6, 94], [25, 25], color="#333", lw=0.9, ls="-.")
+
+            # 6. モーター（M）シンボル＋アース（E）記号
+            motor_y = 14
+            ax_draw.add_patch(patches.Circle((xc, motor_y), radius=5.0, facecolor="#fff", edgecolor="#111", lw=1.4, zorder=3))
+            ax_draw.text(xc, motor_y, "M", fontproperties=JP_FONT_PROP, fontsize=11, fontweight="bold", ha="center", va="center", zorder=4)
+            # 3相線のモーター接続（扇形）
+            ax_draw.plot([xs[0], xc - 2.5], [21, motor_y + 4.2], color="#111", lw=1.1)
+            ax_draw.plot([xs[1], xc], [21, motor_y + 5.0], color="#111", lw=1.1)
+            ax_draw.plot([xs[2], xc + 2.5], [21, motor_y + 4.2], color="#111", lw=1.1)
+
+            # アース線（E）と接地シンボル
+            ex = xs[2] + 3.5
+            ax_draw.plot([ex, ex, xc + 4.5], [28, motor_y + 1.5, motor_y + 1.5], color="#111", lw=1.0)
+            ax_draw.plot([ex - 2, ex + 2], [28, 28], color="#111", lw=1.2)
+            ax_draw.plot([ex - 1.3, ex + 1.3], [29, 29], color="#111", lw=1.0)
+            ax_draw.plot([ex - 0.6, ex + 0.6], [30, 30], color="#111", lw=0.9)
+            ax_draw.text(ex + 2.5, 28, "E", fontproperties=JP_FONT_PROP, fontsize=7.5, va="center")
+
+            # 負荷名称ラベル（モーター下）
+            short_lbl = comp_name[:12]
+            ax_draw.text(xc, 5.5, short_lbl, fontproperties=JP_FONT_PROP, fontsize=8, ha="center", va="center", fontweight="bold")
 
     ax_note = fig.add_axes([0.58, 0.22, 0.38, 0.70])
     ax_note.set_xlim(0, 100)
