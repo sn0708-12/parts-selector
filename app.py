@@ -1,0 +1,234 @@
+import html
+import os
+import streamlit as st
+from google import genai
+from google.genai import types
+from pydantic import BaseModel, Field
+
+st.set_page_config(page_title="資材・部品 AI選定システム", page_icon="🏗️", layout="wide")
+
+MODEL_ID = "gemini-3.5-flash-lite"
+
+# ==========================================
+# 1. Pydantic スキーマ定義（部品選定・積算用）
+# ==========================================
+class MaterialRequirement(BaseModel):
+    item_name: str = Field(description="必要な部材・部品の名称（例：渦巻ポンプ、ボールバルブ、VVFケーブルなど）")
+    specification: str = Field(description="求められる仕様・規格・サイズ・口径・材質・定格など")
+    quantity: float = Field(description="必要数量（0より大きい数値のみ）")
+    unit: str = Field(description="数量の単位（例：m、個、本、台、組、セットなど）")
+    notes: str = Field(default="", description="施工条件や選定上の注意点（ロス見込みや適合規格など）")
+
+class MaterialRequirementsResponse(BaseModel):
+    project_summary: str = Field(description="工事概要の簡潔な要約")
+    requirements: list[MaterialRequirement] = Field(description="抽出した必要部材のリスト")
+
+class PricedMaterial(BaseModel):
+    item_name: str = Field(description="部材名称")
+    specification: str = Field(description="選定製品の仕様・規格")
+    manufacturer: str = Field(description="実在するメーカー名（電気：パナソニック等 / 機械・配管：ミスミ、キッツ、SMC、エバラ等）")
+    model_number: str = Field(description="実在する型式・品番")
+    unit_price: int = Field(description="1単位あたりの市場参考単価（日本円・0以上の整数・税抜実勢価格）")
+    quantity: float = Field(description="数量（入力された数量をそのまま維持）")
+    unit: str = Field(description="単位（入力された単位をそのまま維持）")
+    price_basis: str = Field(description="単価の根拠・備考（例：モノタロウ参考価格・税抜、ミスミ標準価格ベース等）")
+
+class PricedMaterialListResponse(BaseModel):
+    items: list[PricedMaterial] = Field(description="実在メーカー・型式・単価を調査した部材リスト")
+
+# ==========================================
+# 2. セキュリティ（合言葉認証）とAPIクライアント準備
+# ==========================================
+def check_password() -> bool:
+    app_password = st.secrets.get("APP_PASSWORD", "")
+    if not app_password:
+        return True
+
+    if st.session_state.get("authenticated", False):
+        return True
+
+    st.title("🔒 資材・部品 AI選定システム（認証）")
+    st.info("関係者専用ツールです。共有された「合言葉（パスワード）」を入力してください。")
+    pwd = st.text_input("合言葉（パスワード）", type="password")
+    if st.button("ログイン", type="primary"):
+        if pwd == app_password:
+            st.session_state["authenticated"] = True
+            st.rerun()
+        else:
+            st.error("合言葉が違います。もう一度確認してください。")
+    return False
+
+def get_genai_client() -> genai.Client:
+    api_key = st.secrets.get("GEMINI_API_KEY", "") or os.environ.get("GEMINI_API_KEY", "")
+    if not api_key:
+        st.error("設定エラー：Secrets に 'GEMINI_API_KEY' が登録されていません。")
+        st.stop()
+    return genai.Client(api_key=api_key.strip())
+
+# ==========================================
+# 3. AI選定ロジック（2段階JSON構造化出力）
+# ==========================================
+def run_selection_ai(memo_text: str, category: str):
+    client = get_genai_client()
+
+    if category == "機械工事":
+        domain_instruction = """
+        【機械工事の積算重要ポイント】
+        - 本体機器だけでなく、据付・配管・駆動に必要な「架台、アンカーボルト、防振ゴム、継手（エルボ・チーズ・ユニオン）、フランジ、パッキン、ボルトナット、シールテープ」などの副資材・消耗品も漏れなくリストアップしてください。
+        - 配管の口径（A呼称/B呼称）や材質（SGP、SUS304、VP/HIVPなど）、ネジ規格（Rc/Rなど）を明確に指定してください。
+        """
+    elif category == "電気工事":
+        domain_instruction = """
+        【電気工事の積算重要ポイント】
+        - ケーブル・電線管だけでなく、支持材（サドル、インサート、ダクター）、ボックス、ジョイント部材、ブレーカー容量なども漏れなく抽出してください。
+        """
+    else:
+        domain_instruction = """
+        【電気・機械 複合工事の積算重要ポイント】
+        - 機械側の本体・配管・架台・継手類と、電気側の電源ケーブル・制御盤・スイッチ・配管配線部材の両方を体系立てて漏れなく抽出してください。
+        """
+
+    step1_prompt = f"""
+あなたは熟練の「{category}」の設計・積算担当者です。
+以下の工事概要メモを分析し、施工に必要となる資材・部品のリスト、要求仕様、必要な数量および単位を漏れなく抽出してください。
+
+{domain_instruction}
+
+【共通ルール】
+- 数量（quantity）は必ず正の数値で出力してください。
+- 単位（unit）は市場で流通・積算される一般的な単位（m, 本, 個, 台, 組, 箱, セット など）にしてください。
+- 長さや数量が概算指定の場合は、必要に応じて余裕分（ロス）を見込んだ理由を notes に記載してください。
+
+【工事概要メモ】
+{memo_text}
+"""
+    res_step1 = client.models.generate_content(
+        model=MODEL_ID,
+        contents=step1_prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=MaterialRequirementsResponse,
+            thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
+        ),
+    )
+    requirements_data: MaterialRequirementsResponse = res_step1.parsed
+    requirements_json = requirements_data.model_dump_json(indent=2)
+
+    step2_prompt = f"""
+あなたは建設資材・電材・機械要素部品・配管資材の調達スペシャリストです。
+以下のStep 1で抽出された必要部材リスト（JSON）の各項目について、あなたの専門知識をもとに、
+日本国内で広く流通している「実在のメーカー名」「実在の型式（品番）」「一般的な市場参考単価（1単位あたりの円単価）」を選定・算出してください。
+
+【メーカー選定の目安】
+- 電気・制御部材：パナソニック、未来工業、富士電線工業、日東工業、オムロン、三菱電機 など
+- 機械・空圧・FA部材：ミスミ（MISUMI）、SMC、CKD、THK、椿本チエイン、鍋屋バイテック（NBK） など
+- 配管・ポンプ・バルブ類：キッツ（KITZ）、荏原製作所（エバラ）、テラル、川本製作所、日立金属、クボタケミックス など
+
+【重要なルール】
+1. 架空のメーカーや型式は絶対に出力せず、定番の実在製品を選定してください。
+2. unit_price（単価）は「1単位（unit）あたりの価格（日本円・整数）」に換算してください。
+3. 可能な限り税抜の標準価格・実勢相場を算出し、その根拠（例：モノタロウ実勢価格ベース、メーカー標準価格ベース等）を price_basis に明記してください。
+4. 入力JSONの quantity（数量）および unit（単位）は原則変更しないでください。
+
+【必要部材リスト（JSON）】
+{requirements_json}
+"""
+    res_step2 = client.models.generate_content(
+        model=MODEL_ID,
+        contents=step2_prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=PricedMaterialListResponse,
+            thinking_config=types.ThinkingConfig(thinking_level="MEDIUM"),
+        ),
+    )
+    priced_data: PricedMaterialListResponse = res_step2.parsed
+    return requirements_data, priced_data
+
+# ==========================================
+# 4. Webアプリ画面（UI）
+# ==========================================
+def main():
+    if not check_password():
+        return
+
+    st.title("🏗️ 資材・部品 AI選定 概算見積システム")
+    st.caption("工事概要や打ち合わせメモを入力すると、必要な部材の洗い出しからメーカー・型式・市場参考単価の算出まで自動で行います。")
+
+    category = st.selectbox(
+        "工事区分を選択",
+        ["電気・機械 複合工事", "電気工事", "機械工事"],
+    )
+
+    sample_text = "工場内の冷却水ラインに給水ポンプ（単相100V・口径25A）を1台新設。基礎コンクリート上に防振架台を介して設置し、前後にはメンテナンス用のボールバルブとフレキシブルジョイントを入れる。配管はSGP白ガス管（25A）を約10m使用。"
+    memo_text = st.text_area(
+        "工事概要・現場メモを入力（顧客の個人名や社外秘情報は入れないでください）",
+        value=sample_text,
+        height=140,
+    )
+
+    if st.button("AIで部品選定・見積作成を実行", type="primary"):
+        if not memo_text.strip():
+            st.warning("工事概要を入力してください。")
+            return
+
+        with st.spinner("AIが現場条件を分析し、型式と市場単価を調査しています（約10〜20秒）..."):
+            try:
+                req_data, priced_data = run_selection_ai(memo_text, category)
+            except Exception as e:
+                st.error(f"エラーが発生しました: {e}")
+                return
+
+        st.success("選定と概算見積もりが完了しました！")
+        st.info(f"**工事概要の要約：** {req_data.project_summary}")
+
+        rows_html = []
+        total_amount = 0
+        for idx, item in enumerate(priced_data.items, start=1):
+            subtotal = round(item.unit_price * item.quantity)
+            total_amount += subtotal
+            qty_str = f"{item.quantity:g}"
+            rows_html.append(
+                f"<tr>"
+                f"<td style='text-align:center;'>{idx}</td>"
+                f"<td><strong>{html.escape(item.item_name)}</strong></td>"
+                f"<td>{html.escape(item.specification)}</td>"
+                f"<td>{html.escape(item.manufacturer)}</td>"
+                f"<td><code>{html.escape(item.model_number)}</code></td>"
+                f"<td style='text-align:right;'>{html.escape(qty_str)}</td>"
+                f"<td style='text-align:center;'>{html.escape(item.unit)}</td>"
+                f"<td style='text-align:right;'>¥{item.unit_price:,}</td>"
+                f"<td style='text-align:right;font-weight:bold;'>¥{subtotal:,}</td>"
+                f"<td style='font-size:0.85em;color:#555;'>{html.escape(item.price_basis)}</td>"
+                f"</tr>"
+            )
+
+        table_html = (
+            "<div style='overflow-x:auto;'>"
+            "<table style='width:100%;border-collapse:collapse;font-size:0.9em;background:#fff;color:#222;'>"
+            "<thead><tr style='background:#24292f;color:#fff;'>"
+            "<th style='padding:8px;border:1px solid #444;'>No.</th>"
+            "<th style='padding:8px;border:1px solid #444;'>部材名</th>"
+            "<th style='padding:8px;border:1px solid #444;'>仕様・規格</th>"
+            "<th style='padding:8px;border:1px solid #444;'>メーカー</th>"
+            "<th style='padding:8px;border:1px solid #444;'>型式・品番</th>"
+            "<th style='padding:8px;border:1px solid #444;'>数量</th>"
+            "<th style='padding:8px;border:1px solid #444;'>単位</th>"
+            "<th style='padding:8px;border:1px solid #444;'>市場単価</th>"
+            "<th style='padding:8px;border:1px solid #444;'>小計</th>"
+            "<th style='padding:8px;border:1px solid #444;'>単価根拠・備考</th>"
+            "</tr></thead><tbody>"
+            + "".join(rows_html)
+            + f"<tr style='background:#eaf5ff;font-weight:bold;font-size:1.05em;'>"
+            f"<td colspan='8' style='padding:10px;text-align:right;border:1px solid #d0d7de;'>合計金額（市場参考価格ベース）</td>"
+            f"<td style='padding:10px;text-align:right;color:#0969da;border:1px solid #d0d7de;'>¥{total_amount:,}</td>"
+            f"<td style='padding:10px;font-size:0.8em;font-weight:normal;color:#57606a;border:1px solid #d0d7de;'>※参考価格です</td>"
+            f"</tr></tbody></table></div>"
+        )
+        st.markdown(table_html, unsafe_allow_html=True)
+
+        with st.expander("Step 1 の抽出データ（JSON）と選定メモを見る"):
+            st.json(req_data.model_dump())
+
+if __name__ == "__main__":
+    main()
