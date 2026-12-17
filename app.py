@@ -57,17 +57,33 @@ class PricedMaterial(BaseModel):
 class PricedMaterialListResponse(BaseModel):
     items: list[PricedMaterial] = Field(description="実在メーカー・型式・単価を調査した部材リスト")
 
+class ElecNode(BaseModel):
+    node_id: str = Field(description="部品の一意ID（例：N1, N2...）")
+    label: str = Field(description="部品名・端子記号（例：既設電源 AC100V、3路SW①(0-1-3)、LED照明① など）")
+    node_type: str = Field(description="'power'（電源・ブレーカー）、'switch'（スイッチ・ボタン・リレー接点）、'load'（照明・モーター・コイル・表示灯）、'joint'（ジョイントボックス・端子台）のいずれか")
+    x: int = Field(description="図面上の横位置（10〜90の整数。左が電源、中央がスイッチ・制御、右が負荷機器）")
+    y: int = Field(description="図面上の縦位置（15〜85の整数。上から下へ順番に配置）")
+
+class ElecWire(BaseModel):
+    from_id: str = Field(description="接続元の node_id")
+    to_id: str = Field(description="接続先の node_id")
+    cable_label: str = Field(description="ケーブル種別・心数・距離・色（例：VVF1.6-2C (5m) 黒・白、VVF1.6-3C 渡り(黒・白・赤) など）")
+    is_3core_or_control: bool = Field(default=False, description="3心ケーブルや制御・渡り線の場合は True、通常の2心・主回路は False")
+
 class DrawingSpec(BaseModel):
-    drawing_type: str = Field(description="'frame'（アルミフレーム・架台・安全柵）、'drilling'（穴あけ・プレート加工・アンカー固定）、'electrical'（電気制御・盤構成・配線系統）のいずれか1つ")
-    title: str = Field(description="図面の表題（例：安全柵 アルミフレーム組立 概略図、制御盤 概略系統図）")
-    width_mm: int = Field(default=1000, description="全体幅 W (mm)。指定がなければ妥当な推定値")
-    depth_mm: int = Field(default=600, description="全体奥行 D (mm)。指定がなければ妥当な推定値")
-    height_mm: int = Field(default=1200, description="全体高さ H (mm)。指定がなければ妥当な推定値")
+    drawing_type: str = Field(description="'frame'（アルミフレーム・架台・安全柵）、'drilling'（穴あけ・プレート加工・アンカー固定）、'electrical'（電気配線・複線結線・制御シーケンス）のいずれか1つ")
+    title: str = Field(description="図面の表題")
+    width_mm: int = Field(default=1000, description="全体幅 W (mm)")
+    depth_mm: int = Field(default=600, description="全体奥行 D (mm)")
+    height_mm: int = Field(default=1200, description="全体高さ H (mm)")
     hole_pitch_x_mm: int = Field(default=400, description="穴あけ加工時の横ピッチ (mm)")
     hole_pitch_y_mm: int = Field(default=300, description="穴あけ加工時の縦ピッチ (mm)")
     hole_spec: str = Field(default="4-φ14 貫通穴 / M12アンカー", description="穴径・タップ・アンカー仕様の注記")
-    main_components: list[str] = Field(description="図中に記載する主要構成要素・機器・フレーム規格のリスト（最大6項目）")
+    elec_nodes: list[ElecNode] = Field(default=[], description="電気工事の場合の機器・スイッチ・照明等の配置リスト")
+    elec_wires: list[ElecWire] = Field(default=[], description="電気工事の場合の機器間の配線・ケーブル種別・距離のリスト")
+    main_components: list[str] = Field(description="図中に記載する主要構成要素・機器のリスト（最大6項目）")
     wiring_or_assembly_notes: list[str] = Field(description="施工・組立・結線上の重要ポイント（最大5項目）")
+
 
 # ==========================================
 # 2. セキュリティ（合言葉認証）とAPIクライアント準備
@@ -197,14 +213,23 @@ def run_selection_ai(memo_text: str, category: str):
     priced_data: PricedMaterialListResponse = res_step2.parsed
 
     step3_prompt = f"""
-以下の工事概要メモと選定部材をもとに、A4図面シートに描画するための概略図面パラメータを抽出してください。
-- アルミフレーム・安全柵・架台などの場合：drawing_type を 'frame' にし、幅(width_mm)・奥行(depth_mm)・高さ(height_mm)を推定または抽出してください。
-- 穴あけ加工・ベースプレート・アンカー固定などの場合：drawing_type を 'drilling' にし、幅・奥行と穴ピッチ(hole_pitch_x_mm, hole_pitch_y_mm)・穴仕様(hole_spec)を抽出してください。
-- 電気工事・制御盤の場合：drawing_type を 'electrical' にし、盤寸法または回路構成の要点を抽出してください。
+あなたは第一種電気工事士および機械設計士です。以下の工事概要メモと選定部材をもとに、A4図面シートに描画するための正確な作図データをJSONで作成してください。
+
+【図面タイプ別の作図ルール】
+1. 電気工事・配線工事の場合（drawing_type = 'electrical'）：
+   - 現場の機器配置と実際の電気結線（複線図・シーケンス図）を再現するため、`elec_nodes` と `elec_wires` を必ず作成してください。
+   - **配置座標 (x, y)**：電源（既設電源・ブレーカー）を左側（x=15〜20）、ジョイントボックスやスイッチ・リレーを中央（x=45〜55）、照明器具やモーターなどの負荷を右側（x=80〜85）に配置し、重ならないように縦位置（y=20〜80）をずらしてください。
+   - **3路スイッチ回路の場合**：電源(L/N) → ジョイントボックス → 3路スイッチ①(0-1-3) と 3路スイッチ②(0-1-3) 間の「VVF 1.6-3C（黒・白・赤の渡り線）」 → 照明器具への送り配線（VVF 1.6-2C）と距離（m）が正確に追えるように結線してください。
+   - **インバーター・制御盤の場合**：一次側MCCB → インバーター → モーターの主回路（ダブル配線時はその旨記載）と、起動PB(1a)・停止PB(1b)・自己保持リレー(MY2N)・表示灯の制御結線を表現してください。
+2. アルミフレーム・安全柵・架台の場合（drawing_type = 'frame'）：
+   - 幅(width_mm)・奥行(depth_mm)・高さ(height_mm)を抽出してください。
+3. 穴あけ加工・ベースプレート・アンカー固定の場合（drawing_type = 'drilling'）：
+   - 幅・奥行と穴ピッチ(hole_pitch_x_mm, hole_pitch_y_mm)・穴仕様(hole_spec)を抽出してください。
 
 【工事概要メモ】
 {memo_text}
 """
+
     res_step3 = client.models.generate_content(
         model=MODEL_ID,
         contents=step3_prompt,
@@ -292,17 +317,68 @@ def generate_drawing_bytes(spec: DrawingSpec, category: str):
         ax_draw.set_ylim(0, 100)
 
     else:
+        # 電気工事：配置・複線結線・ケーブル種別・距離入りの電気図面
         ax_draw.set_xlim(0, 100)
         ax_draw.set_ylim(0, 100)
-        ax_draw.text(50, 94, "【電気制御・主回路 概略系統ブロック図】", fontproperties=JP_FONT_PROP, fontsize=11, ha="center", fontweight="bold")
+        ax_draw.text(50, 96, f"【電気配線・結線概略図】{spec.title[:22]}", fontproperties=JP_FONT_PROP, fontsize=11, ha="center", fontweight="bold")
 
-        blocks = spec.main_components[:5] if spec.main_components else ["一次側遮断器 (MCCB)", "制御回路 / 自己保持リレー", "インバーター / 開閉器", "負荷機器 / モーター"]
-        y_positions = [76, 58, 40, 22, 6][:len(blocks)]
-        for i, (blk, yp) in enumerate(zip(blocks, y_positions)):
-            ax_draw.add_patch(patches.FancyBboxPatch((15, yp), 70, 10, boxstyle="round,pad=0.5", facecolor="#eef6ff", edgecolor="#0969da", lw=1.5))
-            ax_draw.text(50, yp + 5, blk[:28], fontproperties=JP_FONT_PROP, fontsize=10, ha="center", va="center", fontweight="bold")
-            if i < len(blocks) - 1:
-                ax_draw.annotate("", xy=(50, y_positions[i + 1] + 11), xytext=(50, yp - 0.5), arrowprops=dict(arrowstyle="->", color="#222", lw=1.5))
+        # 凡例（線の色の意味）
+        ax_draw.plot([4, 12], [90, 90], color="#222", lw=2.0)
+        ax_draw.text(13, 90, "主回路 / VVF-2C (黒・白)", fontproperties=JP_FONT_PROP, fontsize=8, va="center")
+        ax_draw.plot([48, 56], [90, 90], color="#d1242f", lw=2.0, ls="--")
+        ax_draw.text(57, 90, "3心渡り線(VVF-3C) / 制御・信号線", fontproperties=JP_FONT_PROP, fontsize=8, va="center")
+
+        node_pos = {}
+        color_map = {
+            "power": ("#ffeef0", "#d1242f"),   # 電源・ブレーカー（赤系）
+            "switch": ("#fff8c5", "#9a6700"),  # スイッチ・リレー（黄系）
+            "joint": ("#f6f8fa", "#57606a"),   # ジョイント・端子台（グレー系）
+            "load": ("#eef6ff", "#0969da"),    # 照明・モーター・負荷（青系）
+        }
+
+        # 1. 先に配線（エッジ）とケーブル種別・距離を描画
+        for n in spec.elec_nodes:
+            node_pos[n.node_id] = (max(10, min(90, n.x)), max(12, min(82, n.y)))
+
+        for w in spec.elec_wires:
+            if w.from_id in node_pos and w.to_id in node_pos:
+                x1, y1 = node_pos[w.from_id]
+                x2, y2 = node_pos[w.to_id]
+                line_color = "#d1242f" if w.is_3core_or_control else "#222222"
+                line_style = "--" if w.is_3core_or_control else "-"
+
+                # 直角（カギ型）配線ルートで電気図面らしく描画
+                mid_x = (x1 + x2) / 2
+                ax_draw.plot([x1, mid_x, mid_x, x2], [y1, y1, y2, y2], color=line_color, lw=1.8, ls=line_style, zorder=1)
+                # 矢印（方向）
+                ax_draw.annotate("", xy=(x2, y2), xytext=(mid_x, y2), arrowprops=dict(arrowstyle="->", color=line_color, lw=1.5), zorder=1)
+
+                # 配線ラベル（ケーブル種別・心数・距離）を白背景付きで中央に表示
+                mx, my = mid_x, (y1 + y2) / 2
+                ax_draw.text(
+                    mx, my, w.cable_label[:26],
+                    fontproperties=JP_FONT_PROP, fontsize=7.8, color=line_color,
+                    ha="center", va="center", fontweight="bold", zorder=3,
+                    bbox=dict(boxstyle="round,pad=0.25", facecolor="#ffffff", edgecolor=line_color, lw=0.8, alpha=0.95)
+                )
+
+        # 2. 機器・スイッチ・照明ノードを描画
+        for n in spec.elec_nodes:
+            nx, ny = node_pos[n.node_id]
+            bg_col, bd_col = color_map.get(n.node_type, ("#eef6ff", "#0969da"))
+            box_w, box_h = 22, 8.5
+            ax_draw.add_patch(
+                patches.FancyBboxPatch(
+                    (nx - box_w / 2, ny - box_h / 2), box_w, box_h,
+                    boxstyle="round,pad=0.4", facecolor=bg_col, edgecolor=bd_col, lw=1.5, zorder=2
+                )
+            )
+            # 長いラベルは2行に折り返し
+            lbl = n.label
+            if len(lbl) > 12:
+                lbl = lbl[:12] + "\n" + lbl[12:24]
+            ax_draw.text(nx, ny, lbl, fontproperties=JP_FONT_PROP, fontsize=8.2, ha="center", va="center", fontweight="bold", color="#111", zorder=4)
+
 
     ax_note = fig.add_axes([0.58, 0.22, 0.38, 0.70])
     ax_note.set_xlim(0, 100)
