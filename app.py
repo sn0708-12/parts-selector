@@ -167,79 +167,30 @@ def run_selection_ai(memo_text: str, category: str):
     return requirements_data, priced_data
 
 # ==========================================
-# 4. Webアプリ画面（UI：音声→テキスト自動反映版）
+# 4. Webアプリ画面（UI：安定版）
 # ==========================================
 def main():
     if not check_password():
         return
 
     st.title("🏗️ 資材・部品 AI選定 概算見積システム")
-    st.caption("音声を録音すると下の入力欄に自動で文字起こしされます。内容を確認・修正してから実行できます。")
-
-    if "memo_text" not in st.session_state:
-        st.session_state["memo_text"] = ""
-    if "last_audio_bytes" not in st.session_state:
-        st.session_state["last_audio_bytes"] = None
+    st.caption("工事概要や現場メモを入力すると、必要な部材・型式・市場参考単価を自動算出します。（スマホ・PCのキーボード音声入力もそのまま使えます）")
 
     category = st.selectbox(
         "工事区分を選択",
         ["電気・機械 複合工事", "電気工事", "機械工事"],
     )
 
-    st.subheader("🎤 1. 音声で入力する（録音すると下の欄に文字が入ります）")
-    audio_value = st.audio_input("マイクボタンを押して話し、停止を押すと自動変換されます")
-
-    # 新しい音声が録音されたら即座に文字起こししてテキスト欄へ反映
-    if audio_value is not None:
-        audio_bytes = audio_value.getvalue()
-        if audio_bytes != st.session_state["last_audio_bytes"]:
-            st.session_state["last_audio_bytes"] = audio_bytes
-            with st.spinner("音声を専門用語に補正して文字起こし中..."):
-                try:
-                    client = get_genai_client()
-                    transcribe_prompt = (
-                        f"あなたは熟練の{category}の設計・積算担当者です。"
-                        "添付された音声を聞き取り、工事の要件・仕様・数量・制御条件を漏れなく正確な専門用語（KIV、MCCB、自己保持、寸動、口径など）で整理したメモ文にしてください。"
-                        "なお、顧客名や個人名などの固有名詞が含まれていた場合は伏せてください。"
-                        "【重要】「音声を確認しました」「以下の通りです」といった挨拶・前置き・見出し・解説は一切出力せず、整理したメモの本文のみをそのまま出力してください。"
-                    )
-
-                    res_audio = client.models.generate_content(
-                        model=MODEL_ID,
-                        contents=[
-                            transcribe_prompt,
-                            types.Part.from_bytes(data=audio_bytes, mime_type="audio/wav"),
-                        ],
-                    )
-                    transcribed = res_audio.text.strip()
-                    if st.session_state["memo_text"].strip():
-                        st.session_state["memo_text"] = st.session_state["memo_text"].strip() + "\n" + transcribed
-                    else:
-                        st.session_state["memo_text"] = transcribed
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"音声の文字起こし中にエラーが発生しました: {e}")
-
-    st.subheader("⌨️ 2. 工事概要・現場メモ（確認・手直し可能）")
     memo_text = st.text_area(
-        "音声から変換された文字がここに入ります（そのまま手入力・修正も可能です／社外秘・顧客名は入力しないでください）",
-        key="memo_text",
+        "工事概要・現場メモを入力（顧客名や社外秘情報は入れないでください）",
+        value="",
         placeholder="例：AC200V 45kW空調機用のインバーター制御盤の新設。盤面ボタンで自己保持運転、電源表示灯と電流計を設置。",
         height=140,
     )
 
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        run_btn = st.button("AIで部品選定・見積作成を実行", type="primary", use_container_width=True)
-    with col2:
-        if st.button("入力欄をクリア", use_container_width=True):
-            st.session_state["memo_text"] = ""
-            st.session_state["last_audio_bytes"] = None
-            st.rerun()
-
-    if run_btn:
+    if st.button("AIで部品選定・見積作成を実行", type="primary"):
         if not memo_text.strip():
-            st.warning("音声を録音するか、テキストで工事概要を入力してください。")
+            st.warning("工事概要を入力してください。")
             return
 
         with st.spinner("AIが現場条件を分析し、回路構成や型式・市場単価を調査しています（約15〜20秒）..."):
